@@ -62,6 +62,55 @@ const TELEGRAM_NOTIFY_USER =
 const OPENROUTER_API_KEY =
   env.OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY;
 
+// Optional public-facing branding
+const BRAND_NAME = env.BRAND_NAME || process.env.BRAND_NAME || "Warehouse";
+const BRAND_SIGNATURE_NAME =
+  env.BRAND_SIGNATURE_NAME || process.env.BRAND_SIGNATURE_NAME || BRAND_NAME;
+const BRAND_ADDRESS = env.BRAND_ADDRESS || process.env.BRAND_ADDRESS || "";
+const BRAND_PHONE = env.BRAND_PHONE || process.env.BRAND_PHONE || "";
+const BRAND_PAYMENT_IBAN =
+  env.BRAND_PAYMENT_IBAN || process.env.BRAND_PAYMENT_IBAN || "";
+const BRAND_PAYMENT_BANK =
+  env.BRAND_PAYMENT_BANK || process.env.BRAND_PAYMENT_BANK || "";
+const BRAND_PAYMENT_BIC =
+  env.BRAND_PAYMENT_BIC || process.env.BRAND_PAYMENT_BIC || "";
+
+function buildBrandSignatureHtml() {
+  const lines = [
+    "С уважение,",
+    `<strong>${BRAND_SIGNATURE_NAME}</strong>`,
+    BRAND_ADDRESS,
+    BRAND_PHONE ? `Тел: ${BRAND_PHONE}` : "",
+  ].filter(Boolean);
+
+  return `<p>${lines.join("<br>")}</p>`;
+}
+
+function buildPaymentDetailsHtml(invoiceNumber) {
+  if (!BRAND_PAYMENT_IBAN && !BRAND_PAYMENT_BANK && !BRAND_PAYMENT_BIC) return "";
+
+  const rows = [
+    BRAND_PAYMENT_IBAN
+      ? `<tr><td style="padding: 2px 10px 2px 0;">IBAN:</td><td>${BRAND_PAYMENT_IBAN}</td></tr>`
+      : "",
+    BRAND_PAYMENT_BANK
+      ? `<tr><td style="padding: 2px 10px 2px 0;">Банка:</td><td>${BRAND_PAYMENT_BANK}</td></tr>`
+      : "",
+    BRAND_PAYMENT_BIC
+      ? `<tr><td style="padding: 2px 10px 2px 0;">BIC:</td><td>${BRAND_PAYMENT_BIC}</td></tr>`
+      : "",
+    `<tr><td style="padding: 2px 10px 2px 0;">Основание:</td><td>${invoiceNumber}</td></tr>`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return `
+  <p><strong>Банкови реквизити за плащане:</strong></p>
+  <table style="border-collapse: collapse;">
+    ${rows}
+  </table>`;
+}
+
 if (!TELEGRAM_BOT_TOKEN) {
   console.error("TELEGRAM_BOT_TOKEN is required via .env or process.env");
   process.exit(1);
@@ -385,7 +434,7 @@ async function transcribeVoice(bot, fileId, retries = 2) {
       formData.append("language", "bg");
       formData.append(
         "prompt",
-        "фритюрник, месомелачка, конвектомат, съдомиялна, скара, вакуум машина, колбасорезачка, Еконт, поръчка, фактура, товарителница, ЕИК, булстат, наличност, склад, МЕРТ-М",
+        "фритюрник, месомелачка, конвектомат, съдомиялна, скара, вакуум машина, колбасорезачка, Еконт, поръчка, фактура, товарителница, ЕИК, булстат, наличност, склад",
       );
 
       const whisperRes = await fetch(
@@ -432,25 +481,17 @@ function buildInvoiceEmailHtml(invoice) {
     (invoice.total_gross || invoice.total) != null
       ? Number(invoice.total_gross || invoice.total).toFixed(2)
       : "N/A";
+  const paymentDetailsHtml = buildPaymentDetailsHtml(invoiceNumber);
+  const signatureHtml = buildBrandSignatureHtml();
 
   return `
 <div style="font-family: Arial, sans-serif; max-width: 600px;">
   <p>Здравейте,</p>
   <p>Изпращаме Ви фактура <strong>${invoiceNumber}</strong> от дата ${date} на стойност <strong>${totalGross} €</strong> (с ДДС).</p>
-  <p>Фактурата е прикачена към този имейл.</p>
+  <p>Фактурата е прикачена към този имейл.</p>${paymentDetailsHtml ? `
+  <hr style="border: none; border-top: 1px solid #ccc;">${paymentDetailsHtml}` : ""}
   <hr style="border: none; border-top: 1px solid #ccc;">
-  <p><strong>Банкови реквизити за плащане:</strong></p>
-  <table style="border-collapse: collapse;">
-    <tr><td style="padding: 2px 10px 2px 0;">IBAN:</td><td>BG80BNBG96611020345678</td></tr>
-    <tr><td style="padding: 2px 10px 2px 0;">Банка:</td><td>Уникредит Булбанк</td></tr>
-    <tr><td style="padding: 2px 10px 2px 0;">BIC:</td><td>UNCRBGSF</td></tr>
-    <tr><td style="padding: 2px 10px 2px 0;">Основание:</td><td>${invoiceNumber}</td></tr>
-  </table>
-  <hr style="border: none; border-top: 1px solid #ccc;">
-  <p>С уважение,<br>
-  <strong>МЕРТ-М ЕООД</strong><br>
-  гр. Пловдив, ул. Полет 80<br>
-  Тел: 0885 165 719</p>
+  ${signatureHtml}
 </div>`;
 }
 
@@ -462,11 +503,11 @@ async function sendInvoiceEmail(toEmail, invoiceId) {
   try {
     invoice = await getInvoice(invoiceId);
   } catch {
-    invoice = { id: invoiceId, invoice_number: `MM-${invoiceId}` };
+    invoice = { id: invoiceId, invoice_number: `INV-${invoiceId}` };
   }
 
   const invoiceNumber =
-    invoice.invoice_number || invoice.invoiceNumber || `MM-${invoiceId}`;
+    invoice.invoice_number || invoice.invoiceNumber || `INV-${invoiceId}`;
 
   // Download PDF
   const pdfBuffer = await downloadInvoicePdf(invoiceId);
@@ -475,7 +516,7 @@ async function sendInvoiceEmail(toEmail, invoiceId) {
   const info = await smtpTransporter.sendMail({
     from: SMTP_FROM,
     to: toEmail,
-    subject: `Фактура ${invoiceNumber} от МЕРТ-М ЕООД`,
+    subject: `Фактура ${invoiceNumber} от ${BRAND_NAME}`,
     html: buildInvoiceEmailHtml(invoice),
     attachments: [
       {
@@ -1315,7 +1356,7 @@ async function _processUserMessageInner(bot, chatId, userId, userName, text) {
       );
       const subject = subjectMatch
         ? subjectMatch[1]
-        : "Съобщение от МЕРТ-М ЕООД";
+        : `Съобщение от ${BRAND_NAME}`;
       // Extract body - everything after the confirmation line
       const bodyMatch = aiReply.match(
         /(?:текст|съобщение)[:\s]+(.+?)(?:\n|✅|$)/is,
@@ -1327,7 +1368,7 @@ async function _processUserMessageInner(bot, chatId, userId, userName, text) {
           from: process.env.SMTP_FROM,
           to: toEmail,
           subject: subject,
-          html: `<div style="font-family:Arial,sans-serif;"><p>${body.replace(/\n/g, "<br>")}</p><hr><p>С уважение,<br><strong>МЕРТ-М ЕООД</strong><br>гр. Пловдив, ул. Полет 80<br>Тел: 0885 165 719</p></div>`,
+          html: `<div style="font-family:Arial,sans-serif;"><p>${body.replace(/\n/g, "<br>")}</p><hr>${buildBrandSignatureHtml()}</div>`,
         });
         console.log(`[Bot SMTP] Email sent to ${toEmail}`);
       } catch (err) {
@@ -1629,7 +1670,7 @@ async function main() {
     }
     bot.sendMessage(
       chatId,
-      `Здравейте! 👋 Аз съм AI асистентът на *МЕРТ-М* склад.\n\nКакво искате да направим?`,
+      `Здравейте! 👋 Аз съм AI асистентът на *${BRAND_NAME}*.\n\nКакво искате да направим?`,
       {
         parse_mode: "Markdown",
         reply_markup: {
